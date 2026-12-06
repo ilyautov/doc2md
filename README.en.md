@@ -5,7 +5,7 @@
 > [Русская версия](README.md)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.2.0-blueviolet)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.3.0-blueviolet)](CHANGELOG.md)
 [![Stars](https://img.shields.io/github/stars/ilyautov/doc2md?style=social)](https://github.com/ilyautov/doc2md/stargazers)
 
 <p align="center">
@@ -53,6 +53,16 @@ bash skills/doc2md/scripts/convert.sh contract.docx
 
 Without `-o`, each `<name>.<ext>.md` is written next to the source — the extension is kept in the name on purpose, otherwise `report.docx` and `report.csv` in one folder would both land in `report.md` and overwrite each other.
 
+For automation, add `--json`: stdout contains only the JSON batch summary
+`{ converted, needsOcr, errors, missing, results }`; logs go to stderr.
+Each `results` item has a `status` (one of the four counter names) and an
+`input` or `output` path. Converted files have both paths.
+
+Exit `0` means at least one file was converted and there were no errors.
+A batch that converts nothing or has errors exits `1`. With `--strict`,
+any OCR skip or missing input also exits `1`, without removing outputs
+already written. Argument usage errors exit `2`.
+
 ## Supported formats
 
 | Group | Extensions |
@@ -67,7 +77,7 @@ In local mode, scans and image-only PDFs without a text layer go to "SKIP" and t
 
 ## Outcome categories
 
-- **OK** — anydoc returned exit code `0`.
+- **OK** — anydoc returned exit code `0` and doc2md wrote the output.
 - **ERROR** — couldn't even launch `npx`/anydoc (not on PATH, code 126/127): an environment failure, not "the file is unreadable" — OCR won't help.
 - **SKIP** — anydoc returned exit code `3`: PDF pages need OCR. Encrypted or corrupt files are errors, not OCR candidates.
 

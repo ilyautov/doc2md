@@ -33,6 +33,9 @@ bash "$SH" >/dev/null 2>&1; check "convert.sh без аргументов → 2"
 node "$JS" /nope/does-not-exist.docx >/dev/null 2>&1; check "convert.js missing-path → 1" 1 $?
 bash "$SH" /nope/does-not-exist.docx >/dev/null 2>&1; check "convert.sh missing-path → 1" 1 $?
 
+# 5. Результаты пакета с имитацией anydoc, включая OCR-пропуск.
+node --test "$ROOT/scripts/convert.test.js"; check "контракт пакетной конвертации" 0 $?
+
 echo
 if [[ $fails -eq 0 ]]; then
   echo "Smoke: всё зелёное."

@@ -16,11 +16,14 @@ const SUPPORTED_EXT = new Set([
   'xls', 'xlsx', 'xlsm', 'xlsb', 'ods', 'csv',
 ]);
 
-function usage() {
-  console.log(`doc2md — конвертирует документы в Markdown перед тем, как их читает агент.
+function usage(log = console.log) {
+  log(`doc2md — конвертирует документы в Markdown перед тем, как их читает агент.
 
 Использование:
-  node convert.js <файл-или-папка> [ещё файлы/папки...] [-o ВЫХОДНАЯ_ПАПКА]
+  node convert.js <файл-или-папка> [ещё файлы/папки...] [-o ВЫХОДНАЯ_ПАПКА] [--json] [--strict]
+
+  --json    сводка JSON в stdout, построчный статус в stderr
+  --strict  ненулевой код при любом пропуске OCR или ненайденном входе
 
 Примеры:
   node convert.js договор.docx
@@ -68,6 +71,8 @@ function walk(dir, out, seen) {
 function main() {
   const argv = process.argv.slice(2);
   let outDir = null;
+  let json = false;
+  let strict = false;
   const args = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -75,23 +80,54 @@ function main() {
     if (a === '-o' || a === '--output') {
       if (!argv[i + 1] || argv[i + 1].startsWith('-')) {
         console.error('doc2md: после -o нужна выходная папка');
-        process.exit(2);
+        return 2;
       }
       outDir = argv[++i];
+    } else if (a === '--json') {
+      json = true;
+    } else if (a === '--strict') {
+      strict = true;
     } else if (a === '-h' || a === '--help') {
       usage();
-      process.exit(0);
+      return 0;
     } else {
       args.push(a);
     }
   }
 
   if (args.length === 0) {
-    usage();
-    process.exit(2);
+    usage(json ? console.error : console.log);
+    return 2;
   }
 
-  if (outDir) fs.mkdirSync(outDir, { recursive: true });
+  const log = json ? console.error : console.log;
+  const summary = { converted: 0, needsOcr: 0, errors: 0, missing: 0, results: [] };
+  function record(status, result) {
+    summary[status]++;
+    if (json) summary.results.push({ status, ...result });
+  }
+  function finish() {
+    const { converted, needsOcr, errors, missing } = summary;
+    log('');
+    log(`Готово: конвертировано ${converted}, нужен OCR ${needsOcr}, ошибок ${errors}`);
+    if (missing > 0) log(`Не найдено входов: ${missing}`);
+    if (needsOcr > 0) {
+      log('Пропущенным PDF нужен OCR: сделайте текстовый слой и повторите конвертацию.');
+    }
+    if (json) console.log(JSON.stringify(summary));
+    return errors > 0 || converted === 0 || (strict && (needsOcr > 0 || missing > 0)) ? 1 : 0;
+  }
+
+  if (outDir) {
+    try {
+      fs.mkdirSync(outDir, { recursive: true });
+    } catch (error) {
+      const message = `не удалось создать выходную папку: ${error.message}`;
+      console.error(`ОШИБКА  ${outDir} — ${message}`);
+      record('errors', { output: outDir, message });
+      return finish();
+    }
+  }
 
   const files = [];
   const seen = new Set();
@@ -99,8 +135,12 @@ function main() {
     let st = null;
     try {
       st = fs.statSync(a);
-    } catch {
-      st = null;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') {
+        console.error(`ОШИБКА  ${a} — ${error.message}`);
+        record('errors', { input: a, message: error.message });
+        continue;
+      }
     }
     if (st && st.isDirectory()) {
       walk(a, files, seen);
@@ -108,17 +148,15 @@ function main() {
       files.push(a);
     } else {
       console.error(`doc2md: пропускаю, не найден: ${a}`);
+      record('missing', { input: a });
     }
   }
 
   if (files.length === 0) {
     console.error('doc2md: подходящих файлов не найдено');
-    process.exit(1);
+    return finish();
   }
 
-  let ok = 0;
-  let skip = 0;
-  let fail = 0;
   const isWin = process.platform === 'win32';
   const outputNames = new Map();
   for (const f of files) {
@@ -146,14 +184,16 @@ function main() {
     try {
       input = fs.readFileSync(f);
     } catch (error) {
-      console.error(`ОШИБКА  ${f} — не удалось прочитать файл: ${error.message}`);
-      fail++;
+      const message = `не удалось прочитать файл: ${error.message}`;
+      console.error(`ОШИБКА  ${f} — ${message}`);
+      record('errors', { input: f, message });
       continue;
     }
     const format = path.extname(f).slice(1).toLowerCase();
     if (!SUPPORTED_EXT.has(format)) {
-      console.error(`ОШИБКА  ${f} — неподдерживаемое расширение`);
-      fail++;
+      const message = 'неподдерживаемое расширение';
+      console.error(`ОШИБКА  ${f} — ${message}`);
+      record('errors', { input: f, message });
       continue;
     }
     const res = spawnSync('npx', ['-y', '@firecrawl/anydoc', '-', '--format', format], {
@@ -165,31 +205,27 @@ function main() {
 
     const errOutput = (res.stderr || res.error?.message || '').trim();
 
-    if (res.status === 3) {
+    if (res.status === 3 && !res.error) {
       console.error(`ПРОПУСК ${f} — ${errOutput}`);
-      skip++;
+      record('needsOcr', { input: f, message: errOutput });
     } else if (res.status !== 0 || res.error) {
-      console.error(`ОШИБКА  ${f} — ${errOutput || `anydoc завершился с кодом ${res.status}`}`);
-      fail++;
+      const message = errOutput || `anydoc завершился с кодом ${res.status}`;
+      console.error(`ОШИБКА  ${f} — ${message}`);
+      record('errors', { input: f, message });
     } else {
       try {
         fs.writeFileSync(out, res.stdout, { flag: 'w' });
-        console.log(`OK      ${f} -> ${out}`);
-        ok++;
+        log(`OK      ${f} -> ${out}`);
+        record('converted', { input: f, output: out });
       } catch (error) {
-        console.error(`ОШИБКА  ${f} — не удалось записать результат: ${error.message}`);
-        fail++;
+        const message = `не удалось записать результат: ${error.message}`;
+        console.error(`ОШИБКА  ${f} — ${message}`);
+        record('errors', { input: f, output: out, message });
       }
     }
   }
 
-  console.log('');
-  console.log(`Готово: конвертировано ${ok}, нужен OCR ${skip}, ошибок ${fail}`);
-  if (skip > 0) {
-    console.log('Пропущенным PDF нужен OCR: сделайте текстовый слой и повторите конвертацию.');
-  }
-
-  process.exit(fail > 0 ? 1 : 0);
+  return finish();
 }
 
-main();
+process.exitCode = main();
