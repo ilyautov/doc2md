@@ -1,6 +1,6 @@
 {
   "name": "doc2md",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Batch-converts Word, PowerPoint, Excel, OpenDocument, RTF, EPUB, CSV and PDF to clean Markdown before the agent reads them. Wrapper over firecrawl/anydoc with a deterministic batch summary. | Пакетно конвертирует документы в чистый Markdown до чтения агентом: один файл, список или папка, честная сводка OK/ПРОПУСК/ОШИБКА.",
   "author": {
     "name": "Ilya Utov",
